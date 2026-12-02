@@ -1,24 +1,50 @@
-# seedlink2legacy_py
-A Python program that fetches seismic waveform data from IRIS and writes to legacy database.
+# SeedLink to IoTDB Writer
 
-## 程序说明
+A Python application that reads seismic waveform data from IRIS, decodes the
+samples with ObsPy, and writes timestamped measurements to Apache IoTDB.
 
-1. 简介：一个简化版的示例程序，从IRIS 获取MiniSeed地震数据，使用obspy将MiniSeed数据解包成采样点，并将采样点按照时间序列存入legacy。
-2. 需提前安装obspy包，可以通过`pip install obspy` 进行安装。 
-3. 存入数据后，可使用grafana显示某个台站的地震波形。
+## Install
 
-## legacy数据库 sql语句
+This integration requires Python 3.8 or newer and the Tree data model. Install
+its dependencies with:
 
-在运行程序前，需要提前创建数据库和超级表
+```sh
+python -m pip install -r requirements-iotdb.txt
+```
 
-1. 创建数据库 create database seisflink;
-2. 选择数据库 use seisflink;
-3. 创建超级表 create table seismometer (ts TIMESTAMP, data INT) TAGS(net BINARY(20), sta BINARY(20), loc BINARY(20), chn BINARY(20) );
-4. 每一个台站对应一张表。如seisflink.IU_ANMO_00_BHZ
+## Configure and run
 
-## legacy数据库相关
+Configure the IoTDB connection and selected waveform streams with environment
+variables, then start the writer:
 
-1. Windows下使用，请安装legacy Windows client驱动，并将legacy.dll legacy.lib放入程序子lib文件夹。
-2. Linux下使用，安装legacy的Linux cline驱动
+```powershell
+$env:IOTDB_HOST = "127.0.0.1"
+$env:IOTDB_PORT = "6667"
+$env:IOTDB_USER = "root"
+$env:IOTDB_PASSWORD = "root"
+$env:IOTDB_DATABASE = "seismic"
+$env:SEEDLINK_STREAMS = "IU.ANMO.BHZ,IU.ADK.BHZ"
+python seedlink2iotdb.py
+```
 
-驱动下载地址https://www.legacydata.com/cn/getting-started/，源码地址：https://github.com/legacydata/legacy
+The client creates the database and `DOUBLE` `sample` measurement as needed,
+then writes samples in batches. Database names may be supplied as a plain name
+or a full Tree path such as `root.seismic`. Stream identifiers use the
+`NET.STA.CHA` format; when omitted, two default streams are used. Set
+`SEEDLINK_SERVER` to select another SeedLink endpoint.
+
+Sample paths are stored below the configured database, under a `seismic` device
+hierarchy. Network, station, location, and channel components are encoded to
+keep the path segments distinct and valid. Timestamps are written in
+milliseconds, so the server must use millisecond timestamp precision and sample
+rates must not exceed 1000 Hz. `IOTDB_BATCH_SIZE` controls samples per batch;
+`IOTDB_CONNECTION_TIMEOUT_MS` controls connection timeout.
+
+## Tests
+
+Offline adapter tests use a mock session pool and require no running database or
+SeedLink stream:
+
+```sh
+python -m unittest discover -s tests -v
+```
