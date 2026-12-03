@@ -1,50 +1,111 @@
 # SeedLink to IoTDB Writer
 
-A Python application that reads seismic waveform data from IRIS, decodes the
-samples with ObsPy, and writes timestamped measurements to Apache IoTDB.
+Streams live seismic waveforms from a SeedLink server through ObsPy and stores
+them in Apache IoTDB over the native RPC interface of the `apache-iotdb`
+Python client.
 
-## Install
+[![CI](https://github.com/iotdb-ecosystem/seedlink-iotdb-connector/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iotdb-ecosystem/seedlink-iotdb-connector/actions/workflows/ci.yml)
 
-This integration requires Python 3.8 or newer and the Tree data model. Install
-its dependencies with:
+## What it does
+
+- Subscribes to `NET.STA.CHA` streams on a SeedLink server with
+  `obspy.clients.seedlink.easyseedlink.EasySeedLinkClient`.
+- Creates `root.<database>.seismic.<net>.<sta>.<loc>.<cha>.sample` timeseries
+  (`DOUBLE`, `GORILLA` encoding) on demand; each stream component is
+  base32-encoded into a path-safe segment.
+- Writes samples as IoTDB `Tablet` batches of `IOTDB_BATCH_SIZE` rows (default
+  `10000`) through a `SessionPool` opened on the Tree RPC port.
+- Stores timestamps in milliseconds and rejects sampling rates above 1000 Hz
+  instead of letting samples collide.
+
+## Compatibility
+
+| Component | Supported |
+| --- | --- |
+| Apache IoTDB server | 2.0.x, Tree model, `timestamp_precision=ms` |
+| Data model | Tree (`root.<database>.seismic.<stream>.sample`) |
+| Protocol | Native Thrift RPC on port `6667` (not REST, not MQTT) |
+| Python | 3.9 and 3.12 (both run in CI) |
+
+Dependency pins are in `requirements-iotdb.txt`: `apache-iotdb>=2.0.10,<2.1.0`
+and `obspy>=1.4.0`.
+
+## Build
+
+Requires Python 3.9 or newer and access to PyPI. Nothing is packaged or
+installed as a distribution; the scripts run from the checkout.
 
 ```sh
+git clone https://github.com/iotdb-ecosystem/seedlink-iotdb-connector.git
+cd seedlink-iotdb-connector
+python -m venv .venv
+. .venv/bin/activate
 python -m pip install -r requirements-iotdb.txt
 ```
 
-## Configure and run
-
-Configure the IoTDB connection and selected waveform streams with environment
-variables, then start the writer:
-
-```powershell
-$env:IOTDB_HOST = "127.0.0.1"
-$env:IOTDB_PORT = "6667"
-$env:IOTDB_USER = "root"
-$env:IOTDB_PASSWORD = "root"
-$env:IOTDB_DATABASE = "seismic"
-$env:SEEDLINK_STREAMS = "IU.ANMO.BHZ,IU.ADK.BHZ"
-python seedlink2iotdb.py
-```
-
-The client creates the database and `DOUBLE` `sample` measurement as needed,
-then writes samples in batches. Database names may be supplied as a plain name
-or a full Tree path such as `root.seismic`. Stream identifiers use the
-`NET.STA.CHA` format; when omitted, two default streams are used. Set
-`SEEDLINK_SERVER` to select another SeedLink endpoint.
-
-Sample paths are stored below the configured database, under a `seismic` device
-hierarchy. Network, station, location, and channel components are encoded to
-keep the path segments distinct and valid. Timestamps are written in
-milliseconds, so the server must use millisecond timestamp precision and sample
-rates must not exceed 1000 Hz. `IOTDB_BATCH_SIZE` controls samples per batch;
-`IOTDB_CONNECTION_TIMEOUT_MS` controls connection timeout.
-
-## Tests
-
-Offline adapter tests use a mock session pool and require no running database or
-SeedLink stream:
+## Test
 
 ```sh
-python -m unittest discover -s tests -v
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
 ```
+
+CI runs exactly that command. `tests/test_iotdb.py` replaces the session pool
+with a mock, so it passes without an IoTDB server and without a SeedLink
+connection: it covers path encoding, tablet batching, millisecond timestamps
+and `SEEDLINK_STREAMS` parsing.
+
+Not exercised in CI, because it needs infrastructure:
+
+- `tests/test_live_iotdb.py` writes and queries real tablets; it is skipped
+  unless `IOTDB_TEST_PORT`, `IOTDB_TEST_USER` and `IOTDB_TEST_PASSWORD` are
+  set.
+- Reception from `rtserve.iris.washington.edu` and MiniSEED decoding of real
+  packets.
+
+## Configuration
+
+Everything is read from environment variables.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IOTDB_HOST` | `127.0.0.1` | IoTDB RPC host |
+| `IOTDB_PORT` | `6667` | IoTDB RPC port |
+| `IOTDB_USER` | `root` | IoTDB user |
+| `IOTDB_PASSWORD` | `root` | IoTDB password |
+| `IOTDB_DATABASE` | `iotdb_seismic` | Tree database, `name` or `root.name` |
+| `IOTDB_BATCH_SIZE` | `10000` | Samples per tablet |
+| `IOTDB_CONNECTION_TIMEOUT_MS` | `30000` | Connection timeout |
+| `SEEDLINK_SERVER` | `rtserve.iris.washington.edu:18000` | SeedLink endpoint |
+| `SEEDLINK_STREAMS` | `IU.ANMO.BHZ,IU.ADK.BHZ` | Comma separated `NET.STA.CHA` |
+| `LOG_LEVEL` | `INFO` | Log level |
+
+```sh
+export IOTDB_HOST=127.0.0.1
+export IOTDB_DATABASE=seismic
+export SEEDLINK_STREAMS=IU.ANMO.BHZ,IU.ADK.BHZ
+```
+
+## Usage
+
+```sh
+python -m pip install -r requirements-iotdb.txt
+IOTDB_DATABASE=seismic python seedlink2iotdb.py
+```
+
+The writer runs until interrupted and `Ctrl+C` closes the session pool. With
+the default settings samples land under
+`root.iotdb_seismic.seismic.<encoded stream>.sample`.
+
+The legacy legacy writer (`seedlink2legacy.py`, `legacyUtil.py`, `lib/`) is kept
+for reference and is not used by `seedlink2iotdb.py`.
+
+## Project status
+
+Independent project. Not an official Apache Software Foundation, Apache IoTDB
+or Timecho project, and not endorsed by them.
+
+## License
+
+Apache License 2.0 - see [LICENSE](LICENSE) for the full text. The SeedLink
+and IoTDB client code in this repository is original to it.
