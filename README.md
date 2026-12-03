@@ -1,5 +1,7 @@
 # SeedLink to IoTDB Writer
 
+English | [中文](README_ZH.md)
+
 Streams live seismic waveforms from a SeedLink server through ObsPy and stores
 them in Apache IoTDB over the native RPC interface of the `apache-iotdb`
 Python client.
@@ -102,10 +104,10 @@ for reference and is not used by `seedlink2iotdb.py`.
 
 ## Project status
 
-Independent project. Not an official Apache Software Foundation, Apache IoTDB
-or Timecho project, and not endorsed by them.
+Independent project. Maintained here; contributions and adoption inquiries are
+welcome.
 
 ## License
 
-Apache License 2.0 - see [LICENSE](LICENSE) for the full text. The SeedLink
-and IoTDB client code in this repository is original to it.
+Apache-2.0 - see [LICENSE](LICENSE). The legacy SeedLink to legacy writer
+derives from schenton/seedlink2legacy_py (2020); see [NOTICE](NOTICE).
