@@ -99,9 +99,6 @@ The writer runs until interrupted and `Ctrl+C` closes the session pool. With
 the default settings samples land under
 `root.iotdb_seismic.seismic.<encoded stream>.sample`.
 
-The legacy legacy writer (`seedlink2legacy.py`, `legacyUtil.py`, `lib/`) is kept
-for reference and is not used by `seedlink2iotdb.py`.
-
 ## Project status
 
 Independent project. Maintained here; contributions and adoption inquiries are
@@ -109,5 +106,4 @@ welcome.
 
 ## License
 
-Apache-2.0 - see [LICENSE](LICENSE). The legacy SeedLink to legacy writer
-derives from schenton/seedlink2legacy_py (2020); see [NOTICE](NOTICE).
+Apache-2.0 - see [LICENSE](LICENSE) for the full text.

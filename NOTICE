@@ -1,9 +1,0 @@
-SeedLink to IoTDB Writer
-
-This product includes software derived from the 2020 project seedlink2legacy_py
-(https://github.com/schenton/seedlink2legacy_py), original author 'schenton',
-licensed under the Apache License, Version 2.0.
-
-seedlink2legacy.py, legacyUtil.py and lib/ come from that project.
-seedlink2iotdb.py, iotdbUtil.py, seedlink_config.py and tests/ are new work
-written for this repository.

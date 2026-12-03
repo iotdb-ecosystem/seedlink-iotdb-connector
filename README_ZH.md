@@ -94,14 +94,10 @@ IOTDB_DATABASE=seismic python seedlink2iotdb.py
 写入器会一直运行，直到被中断；`Ctrl+C` 会关闭会话池。使用默认配置时，采样点
 会写入 `root.iotdb_seismic.seismic.<编码后的数据流>.sample`。
 
-遗留的 legacy 写入器（`seedlink2legacy.py`、`legacyUtil.py`、`lib/`）仅作参考保留，
-`seedlink2iotdb.py` 不会使用它。
-
 ## 项目状态
 
 独立项目。在此维护；欢迎贡献与商谈采用事宜。
 
 ## 许可证
 
-Apache-2.0，详见 [LICENSE](LICENSE)。遗留的 SeedLink 到 legacy 写入器源自
-schenton/seedlink2legacy_py（2020 年），详见 [NOTICE](NOTICE)。
+Apache-2.0，详见 [LICENSE](LICENSE)。
