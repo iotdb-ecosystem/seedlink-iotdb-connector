@@ -1,4 +1,4 @@
-"""Write ObsPy traces to Apache IoTDB using the Tree data model."""
+"""Write ObsPy traces using either supported data model."""
 
 from __future__ import annotations
 
@@ -12,17 +12,17 @@ from typing import Any
 _DATABASE_SEGMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def _load_iotdb() -> tuple[Any, Any, Any, Any]:
+def _load_iotdb() -> tuple[Any, Any, Any, Any, Any]:
     try:
         from iotdb.SessionPool import PoolConfig, SessionPool  # type: ignore[import-untyped]
         from iotdb.utils.IoTDBConstants import TSDataType  # type: ignore[import-untyped]
-        from iotdb.utils.Tablet import Tablet  # type: ignore[import-untyped]
+        from iotdb.utils.Tablet import ColumnType, Tablet  # type: ignore[import-untyped]
     except ImportError as error:
         raise RuntimeError(
             "IoTDB support requires the apache-iotdb package; "
             "install requirements-iotdb.txt"
         ) from error
-    return PoolConfig, SessionPool, TSDataType, Tablet
+    return PoolConfig, SessionPool, TSDataType, Tablet, ColumnType
 
 
 def _database_path(database: str) -> str:
@@ -33,6 +33,15 @@ def _database_path(database: str) -> str:
     if not parts or any(not _DATABASE_SEGMENT.fullmatch(part) for part in parts):
         raise ValueError("IoTDB database must be a valid Tree path below root")
     return f"root.{'.'.join(parts)}"
+
+
+def _table_database_name(database: str) -> str:
+    value = database.strip()
+    if value.startswith("root."):
+        value = value[5:]
+    if not _DATABASE_SEGMENT.fullmatch(value):
+        raise ValueError("Table model database must be a simple identifier")
+    return value
 
 
 def _path_segment(value: object) -> str:
@@ -65,6 +74,8 @@ class IoTDBUtil:
         password: str,
         database: str,
         *,
+        model: str = "tree",
+        table_name: str = "seismic_waveform",
         batch_size: int = 10_000,
         connection_timeout_ms: int = 30_000,
     ) -> None:
@@ -75,11 +86,22 @@ class IoTDBUtil:
         if connection_timeout_ms < 1:
             raise ValueError("connection_timeout_ms must be positive")
 
-        pool_config, pool_type, ts_data_type, tablet_type = _load_iotdb()
-        self.database = _database_path(database)
+        self.model = model.strip().lower()
+        if self.model not in {"tree", "table"}:
+            raise ValueError("model must be 'tree' or 'table'")
+        if not _DATABASE_SEGMENT.fullmatch(table_name):
+            raise ValueError("table_name must be a simple identifier")
+
+        pool_config, pool_type, ts_data_type, tablet_type, column_type = _load_iotdb()
+        self.database = (
+            _database_path(database) if self.model == "tree" else _table_database_name(database)
+        )
+        self.table_name = table_name
         self.batch_size = batch_size
         self._double_type = ts_data_type.DOUBLE
+        self._string_type = ts_data_type.STRING
         self._tablet_type = tablet_type
+        self._column_type = column_type
         config = pool_config(
             host=host,
             port=str(port),
@@ -88,12 +110,21 @@ class IoTDBUtil:
             connection_timeout_in_ms=connection_timeout_ms,
         )
         self.pool = pool_type(config, 1, connection_timeout_ms)
+        self.pool.sql_dialect = self.model
+        if self.model == "table":
+            self.pool.database = self.database
         self._closed = False
 
         try:
             session = self.pool.get_session()
             try:
                 _ensure_schema(session, f"CREATE DATABASE {self.database}", 501)
+                if self.model == "table":
+                    session.execute_non_query_statement(
+                        f"CREATE TABLE IF NOT EXISTS {self.table_name} "
+                        "(network STRING TAG, station STRING TAG, location STRING TAG, "
+                        "channel STRING TAG, sample DOUBLE FIELD)"
+                    )
             finally:
                 self.pool.put_back(session)
         except Exception:
@@ -110,6 +141,8 @@ class IoTDBUtil:
             user=env.get("IOTDB_USER", "root"),
             password=env.get("IOTDB_PASSWORD", "root"),
             database=env.get("IOTDB_DATABASE", "iotdb_seismic"),
+            model=env.get("DATA_MODEL", "tree"),
+            table_name=env.get("TABLE_NAME", "seismic_waveform"),
             batch_size=int(env.get("IOTDB_BATCH_SIZE", "10000")),
             connection_timeout_ms=int(env.get("IOTDB_CONNECTION_TIMEOUT_MS", "30000")),
         )
@@ -141,6 +174,47 @@ class IoTDBUtil:
         )
         start_ms = round(float(stats.starttime.timestamp) * 1000)
         session = self.pool.get_session()
+        if self.model == "table":
+            try:
+                for offset in range(0, sample_count, self.batch_size):
+                    end = min(offset + self.batch_size, sample_count)
+                    timestamps = [
+                        start_ms + round(index * 1000 / sampling_rate)
+                        for index in range(offset, end)
+                    ]
+                    self._validate_timestamps(timestamps)
+                    batch_data = trace.data[offset:end]
+                    if hasattr(batch_data, "tolist"):
+                        batch_data = batch_data.tolist()
+                    values = [
+                        [
+                            str(stats.network),
+                            str(stats.station),
+                            str(stats.location),
+                            str(stats.channel),
+                            float(value),
+                        ]
+                        for value in batch_data
+                    ]
+                    tablet = self._tablet_type(
+                        self.table_name,
+                        ["network", "station", "location", "channel", "sample"],
+                        [
+                            self._string_type,
+                            self._string_type,
+                            self._string_type,
+                            self._string_type,
+                            self._double_type,
+                        ],
+                        values,
+                        timestamps,
+                        [self._column_type.TAG] * 4 + [self._column_type.FIELD],
+                    )
+                    session.insert_relational_tablet(tablet)
+            finally:
+                self.pool.put_back(session)
+            return sample_count
+
         try:
             _ensure_schema(
                 session, f"CREATE TIMESERIES {device}.sample "
@@ -152,13 +226,7 @@ class IoTDBUtil:
                     start_ms + round(index * 1000 / sampling_rate)
                     for index in range(offset, end)
                 ]
-                if any(
-                    timestamps[index] <= timestamps[index - 1]
-                    for index in range(1, len(timestamps))
-                ):
-                    raise ValueError(
-                        "Trace sample timestamps collide at IoTDB millisecond precision"
-                    )
+                self._validate_timestamps(timestamps)
                 batch_data = trace.data[offset:end]
                 if hasattr(batch_data, "tolist"):
                     batch_data = batch_data.tolist()
@@ -174,6 +242,11 @@ class IoTDBUtil:
         finally:
             self.pool.put_back(session)
         return sample_count
+
+    @staticmethod
+    def _validate_timestamps(timestamps: list[int]) -> None:
+        if any(timestamps[index] <= timestamps[index - 1] for index in range(1, len(timestamps))):
+            raise ValueError("Trace sample timestamps collide at millisecond precision")
 
     def close(self) -> None:
         """Close the session pool; safe to call more than once."""

@@ -11,24 +11,29 @@ from seedlink_config import configured_streams
 
 
 class FakeTablet:
-    def __init__(self, device, measurements, data_types, values, timestamps):
+    def __init__(self, device, measurements, data_types, values, timestamps, column_types=None):
         self.device = device
         self.measurements = measurements
         self.data_types = data_types
         self.values = values
         self.timestamps = timestamps
+        self.column_types = column_types
 
 
 class FakeSession:
     def __init__(self):
         self.statements = []
         self.tablets = []
+        self.relational_tablets = []
 
     def execute_non_query_statement(self, statement):
         self.statements.append(statement)
 
     def insert_tablet(self, tablet):
         self.tablets.append(tablet)
+
+    def insert_relational_tablet(self, tablet):
+        self.relational_tablets.append(tablet)
 
 
 class FakePool:
@@ -67,7 +72,13 @@ class IoTDBUtilTests(unittest.TestCase):
         self.load_patcher = patch.object(
             iotdbUtil,
             "_load_iotdb",
-            return_value=(FakePoolConfig, make_pool, SimpleNamespace(DOUBLE="DOUBLE"), FakeTablet),
+            return_value=(
+                FakePoolConfig,
+                make_pool,
+                SimpleNamespace(DOUBLE="DOUBLE", STRING="STRING"),
+                FakeTablet,
+                SimpleNamespace(TAG="TAG", FIELD="FIELD"),
+            ),
         )
         self.load_patcher.start()
         self.addCleanup(self.load_patcher.stop)
@@ -89,7 +100,7 @@ class IoTDBUtilTests(unittest.TestCase):
         pool = self.pools[0]
 
         self.assertEqual("root.iotdb_test_seismic", util.database)
-        self.assertFalse(hasattr(pool, "sql_dialect"))
+        self.assertEqual("tree", pool.sql_dialect)
         self.assertEqual(
             "CREATE DATABASE root.iotdb_test_seismic",
             pool.session.statements[0],
@@ -157,6 +168,63 @@ class IoTDBUtilTests(unittest.TestCase):
         self.assertEqual([100_000, 100_250, 100_500, 100_750, 101_000], [
             timestamp for tablet in tablets for timestamp in tablet.timestamps
         ])
+
+    def test_writes_table_rows_with_stream_identifiers_as_tags(self):
+        util = self._util(database="root.iotdb_test_seismic", model="table", batch_size=2)
+        pool = self.pools[0]
+        trace = SimpleNamespace(
+            stats=SimpleNamespace(
+                network="IU",
+                station="ANMO",
+                location="00",
+                channel="BHZ",
+                starttime=SimpleNamespace(timestamp=1_700_000_000.123),
+                sampling_rate=2.0,
+            ),
+            data=[1, -2.5, 3],
+        )
+
+        count = util.insert_mseed_data(trace)
+
+        self.assertEqual("table", pool.sql_dialect)
+        self.assertEqual("iotdb_test_seismic", pool.database)
+        self.assertEqual("CREATE DATABASE iotdb_test_seismic", pool.session.statements[0])
+        self.assertIn(
+            "CREATE TABLE IF NOT EXISTS seismic_waveform "
+            "(network STRING TAG, station STRING TAG, location STRING TAG, "
+            "channel STRING TAG, sample DOUBLE FIELD)",
+            pool.session.statements,
+        )
+        tablets = pool.session.relational_tablets
+        self.assertEqual(3, count)
+        self.assertEqual([2, 1], [len(tablet.values) for tablet in tablets])
+        self.assertEqual("seismic_waveform", tablets[0].device)
+        self.assertEqual(
+            ["network", "station", "location", "channel", "sample"],
+            tablets[0].measurements,
+        )
+        self.assertEqual(
+            ["STRING", "STRING", "STRING", "STRING", "DOUBLE"],
+            tablets[0].data_types,
+        )
+        self.assertEqual(["TAG", "TAG", "TAG", "TAG", "FIELD"], tablets[0].column_types)
+        self.assertEqual(
+            [["IU", "ANMO", "00", "BHZ", 1.0], ["IU", "ANMO", "00", "BHZ", -2.5]],
+            tablets[0].values,
+        )
+        self.assertEqual(
+            [1_700_000_000_123, 1_700_000_000_623, 1_700_000_001_123],
+            [timestamp for tablet in tablets for timestamp in tablet.timestamps],
+        )
+        self.assertEqual([pool.session, pool.session], pool.returned)
+
+    def test_rejects_invalid_table_names_and_model(self):
+        with self.assertRaisesRegex(ValueError, "simple identifier"):
+            self._util(model="table", table_name="waveform; DROP TABLE other")
+        with self.assertRaisesRegex(ValueError, "simple identifier"):
+            self._util(model="table", database="root.one.two")
+        with self.assertRaisesRegex(ValueError, "model must be"):
+            self._util(model="unknown")
 
     def test_rejects_sample_rates_that_cannot_fit_millisecond_precision(self):
         util = self._util()

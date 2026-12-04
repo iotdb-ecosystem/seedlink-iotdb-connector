@@ -15,8 +15,8 @@ Python client.
 - Creates `root.<database>.seismic.<net>.<sta>.<loc>.<cha>.sample` timeseries
   (`DOUBLE`, `GORILLA` encoding) on demand; each stream component is
   base32-encoded into a path-safe segment.
-- Writes samples as IoTDB `Tablet` batches of `IOTDB_BATCH_SIZE` rows (default
-  `10000`) through a `SessionPool` opened on the Tree RPC port.
+- Writes samples in the selected data model through a `SessionPool` opened on
+  the native RPC port; table mode stores stream identifiers as tags.
 - Stores timestamps in milliseconds and rejects sampling rates above 1000 Hz
   instead of letting samples collide.
 
@@ -24,8 +24,8 @@ Python client.
 
 | Component | Supported |
 | --- | --- |
-| Apache IoTDB server | 2.0.x, Tree model, `timestamp_precision=ms` |
-| Data model | Tree (`root.<database>.seismic.<stream>.sample`) |
+| Server | 2.0.x, `timestamp_precision=ms` |
+| Data model | Tree paths or relational tables |
 | Protocol | Native Thrift RPC on port `6667` (not REST, not MQTT) |
 | Python | 3.9 and 3.12 (both run in CI) |
 
@@ -53,8 +53,8 @@ python -m pytest -q
 ```
 
 CI runs exactly that command. `tests/test_iotdb.py` replaces the session pool
-with a mock, so it passes without an IoTDB server and without a SeedLink
-connection: it covers path encoding, tablet batching, millisecond timestamps
+with a mock, so it passes without a database server and without a SeedLink
+connection: it covers both data models, batch writes, millisecond timestamps
 and `SEEDLINK_STREAMS` parsing.
 
 Not exercised in CI, because it needs infrastructure:
@@ -62,6 +62,9 @@ Not exercised in CI, because it needs infrastructure:
 - `tests/test_live_iotdb.py` writes and queries real tablets; it is skipped
   unless `IOTDB_TEST_PORT`, `IOTDB_TEST_USER` and `IOTDB_TEST_PASSWORD` are
   set.
+- Its table-model check is skipped unless the isolated table endpoint variables
+  `IOTDB_TEST_TABLE_PORT`, `IOTDB_TEST_TABLE_USER` and
+  `IOTDB_TEST_TABLE_PASSWORD` are set.
 - Reception from `rtserve.iris.washington.edu` and MiniSEED decoding of real
   packets.
 
@@ -75,7 +78,9 @@ Everything is read from environment variables.
 | `IOTDB_PORT` | `6667` | IoTDB RPC port |
 | `IOTDB_USER` | `root` | IoTDB user |
 | `IOTDB_PASSWORD` | `root` | IoTDB password |
-| `IOTDB_DATABASE` | `iotdb_seismic` | Tree database, `name` or `root.name` |
+| `IOTDB_DATABASE` | `iotdb_seismic` | Database name; use a path for Tree mode or a simple name for Table mode |
+| `DATA_MODEL` | `tree` | Selects `tree` or `table` storage |
+| `TABLE_NAME` | `seismic_waveform` | Destination table when `DATA_MODEL=table` |
 | `IOTDB_BATCH_SIZE` | `10000` | Samples per tablet |
 | `IOTDB_CONNECTION_TIMEOUT_MS` | `30000` | Connection timeout |
 | `SEEDLINK_SERVER` | `rtserve.iris.washington.edu:18000` | SeedLink endpoint |
@@ -94,6 +99,9 @@ export SEEDLINK_STREAMS=IU.ANMO.BHZ,IU.ADK.BHZ
 python -m pip install -r requirements-iotdb.txt
 IOTDB_DATABASE=seismic python seedlink2iotdb.py
 ```
+
+Select the relational table model with `DATA_MODEL=table`; set `TABLE_NAME` to
+choose a destination table.
 
 The writer runs until interrupted and `Ctrl+C` closes the session pool. With
 the default settings samples land under

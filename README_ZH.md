@@ -14,16 +14,16 @@
 - 按需创建 `root.<database>.seismic.<net>.<sta>.<loc>.<cha>.sample` 时间序列
   （`DOUBLE` 类型、`GORILLA` 编码）；每个数据流分量都做 base32 编码，转换成
   合法的路径片段。
-- 通过 Tree RPC 端口打开的 `SessionPool`，以每批 `IOTDB_BATCH_SIZE` 行
-  （默认 `10000`）的 IoTDB `Tablet` 写入采样点。
+- 通过原生 RPC 端口打开的 `SessionPool`，按所选数据模型批量写入；表模式将数据流标识
+  保存为标签。
 - 时间戳以毫秒存储；采样率高于 1000 Hz 时直接报错，而不是让采样点时间戳冲突。
 
 ## 兼容性
 
 | 组件 | 支持情况 |
 | --- | --- |
-| Apache IoTDB 服务端 | 2.0.x，Tree 模型，`timestamp_precision=ms` |
-| 数据模型 | Tree（`root.<database>.seismic.<stream>.sample`） |
+| 服务端 | 2.0.x，`timestamp_precision=ms` |
+| 数据模型 | Tree 路径或关系表 |
 | 协议 | 端口 `6667` 上的原生 Thrift RPC（非 REST、非 MQTT） |
 | Python | 3.9 和 3.12（两者均在 CI 中运行） |
 
@@ -51,13 +51,15 @@ python -m pytest -q
 ```
 
 CI 运行的就是这条命令。`tests/test_iotdb.py` 用 mock 替换了会话池，因此不需要
-IoTDB 服务端、也不需要 SeedLink 连接即可通过；它覆盖路径编码、Tablet 分批、
+数据库服务端、也不需要 SeedLink 连接即可通过；它覆盖两种数据模型、批量写入、
 毫秒时间戳以及 `SEEDLINK_STREAMS` 解析。
 
 以下内容需要真实环境，因此不在 CI 中运行：
 
 - `tests/test_live_iotdb.py` 会写入并查询真实 Tablet；只有在设置了
   `IOTDB_TEST_PORT`、`IOTDB_TEST_USER` 和 `IOTDB_TEST_PASSWORD` 时才会执行。
+- 其中表模型的检查需要独立端点，设置 `IOTDB_TEST_TABLE_PORT`、
+  `IOTDB_TEST_TABLE_USER` 和 `IOTDB_TEST_TABLE_PASSWORD` 后才会运行。
 - 从 `rtserve.iris.washington.edu` 接收数据，以及用 ObsPy 解码真实 MiniSEED
   数据包。
 
@@ -71,7 +73,9 @@ IoTDB 服务端、也不需要 SeedLink 连接即可通过；它覆盖路径编�
 | `IOTDB_PORT` | `6667` | IoTDB RPC 端口 |
 | `IOTDB_USER` | `root` | IoTDB 用户名 |
 | `IOTDB_PASSWORD` | `root` | IoTDB 密码 |
-| `IOTDB_DATABASE` | `iotdb_seismic` | Tree 数据库，`name` 或 `root.name` |
+| `IOTDB_DATABASE` | `iotdb_seismic` | 数据库名称；Tree 模式使用路径，Table 模式使用简单名称 |
+| `DATA_MODEL` | `tree` | 选择 `tree` 或 `table` 写入模式 |
+| `TABLE_NAME` | `seismic_waveform` | `DATA_MODEL=table` 时的目标表 |
 | `IOTDB_BATCH_SIZE` | `10000` | 每个 Tablet 的采样点数 |
 | `IOTDB_CONNECTION_TIMEOUT_MS` | `30000` | 连接超时（毫秒） |
 | `SEEDLINK_SERVER` | `rtserve.iris.washington.edu:18000` | SeedLink 端点 |
@@ -90,6 +94,8 @@ export SEEDLINK_STREAMS=IU.ANMO.BHZ,IU.ADK.BHZ
 python -m pip install -r requirements-iotdb.txt
 IOTDB_DATABASE=seismic python seedlink2iotdb.py
 ```
+
+设置 `DATA_MODEL=table` 可使用关系表模式；可通过 `TABLE_NAME` 指定目标表。
 
 写入器会一直运行，直到被中断；`Ctrl+C` 会关闭会话池。使用默认配置时，采样点
 会写入 `root.iotdb_seismic.seismic.<编码后的数据流>.sample`。
