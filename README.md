@@ -104,10 +104,6 @@ the default settings samples land under
 Independent project. Maintained here; contributions and adoption inquiries are
 welcome.
 
-## Provenance
-
-This project is the Apache IoTDB counterpart of [`schenton/seedlink2taos_py`](https://github.com/schenton/seedlink2taos_py), a TDengine connector integration. Upstream is licensed under Apache-2.0; any upstream code adapted for IoTDB remains under that license. Attribution is recorded in [NOTICE](NOTICE).
-
 ## License
 
 Apache-2.0 - see [LICENSE](LICENSE) for the full text.

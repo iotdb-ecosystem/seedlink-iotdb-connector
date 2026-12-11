@@ -98,10 +98,6 @@ IOTDB_DATABASE=seismic python seedlink2iotdb.py
 
 独立项目。在此维护；欢迎贡献与商谈采用事宜。
 
-## 上游来源
-
-本项目是 [`schenton/seedlink2taos_py`](https://github.com/schenton/seedlink2taos_py) 的 Apache IoTDB 对应实现，该上游是面向 TDengine 的数据管道集成。上游采用 Apache-2.0 协议，本项目改编自上游的部分沿用该协议，署名见 [NOTICE](NOTICE)。
-
 ## 许可证
 
 Apache-2.0，详见 [LICENSE](LICENSE)。
